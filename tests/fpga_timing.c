@@ -12,6 +12,8 @@ static unsigned transmitted_count;
 #if !HW_TARGET_HW40
 static unsigned record_arm, arm_edges, refuse_starts, ready_checks;
 static unsigned record_read, read_events;
+static unsigned record_spi, spi_status_polls, spi_data_written;
+static uint32_t spi_mock_status;
 static struct { uint32_t pins, cs, tick; } read_log[16];
 static uint32_t cycles, arm_at[4], arm_pins[4];
 
@@ -25,6 +27,19 @@ static uint32_t fake_count, fake_data;
 #endif
 
 static volatile uint32_t *mock_register(uint32_t address) {
+#if !HW_TARGET_HW40
+    if (record_spi) {
+        if (address == SPI3_BASE + 0x0cu && !spi_data_written) {
+            spi_data_written = 1;
+        } else if (address == SPI3_BASE + 0x08u && spi_data_written) {
+            // Occupied TX register before the first clock, then a busy shifter.
+            ++spi_status_polls;
+            spi_mock_status = spi_status_polls < 3u ? 0u :
+                              spi_status_polls == 3u ? (2u | 128u) : (2u | 1u);
+            return &spi_mock_status;
+        }
+    }
+#endif
 #if HW_TARGET_HW40
     if (address == TMR7_BASE + 0x24u) {
         assert(reading);
@@ -96,6 +111,9 @@ static void mock_gpio_set(uint32_t base, uint32_t mask) {
 #else
     observe_arm(base);
     if (base == GPIOA_BASE && mask == (1u << 15)) {
+        if (record_spi) {
+            assert(spi_data_written && spi_status_polls >= 4u);
+        }
         assert(transmitted_count < sizeof(transmitted));
         transmitted[transmitted_count++] = (uint8_t)SPI_DT(SPI3_BASE);
     }
@@ -108,6 +126,10 @@ static void mock_gpio_clear(uint32_t base, uint32_t mask) {
 #endif
     GPIO_ODR(base) &= ~mask;
 #if !HW_TARGET_HW40
+    if (record_spi && base == GPIOA_BASE && mask == (1u << 15)) {
+        spi_data_written = 0;
+        spi_status_polls = 0;
+    }
     observe_arm(base);
 #endif
 }
@@ -138,17 +160,20 @@ static uint32_t read_be32(const uint8_t *bytes) {
            (uint32_t)bytes[2] << 8 | bytes[3];
 }
 
-static void assert_frame(uint32_t word, uint32_t span) {
-    unsigned offset = HW_TARGET_HW40 ? 0u : 1u;
-    assert(transmitted_count == (HW_TARGET_HW40 ? 16u : 9u));
-    assert(read_be32(&transmitted[offset]) == word);
-    assert(read_be32(&transmitted[offset + 4]) == span);
+static void assert_frames(uint32_t word, uint32_t span, unsigned copies) {
+    const unsigned frame_size = HW_TARGET_HW40 ? 16u : 9u;
+    assert(transmitted_count == frame_size * copies);
     assert(fpga_last_tuning_word == word && fpga_last_span == span);
+    for (unsigned copy = 0; copy < copies; ++copy) {
+        const uint8_t *frame = &transmitted[frame_size * copy];
 #if HW_TARGET_HW40
-    for (unsigned i = 0; i < 8; ++i) assert(transmitted[8 + i] == i);
+        for (unsigned i = 0; i < 8; ++i) assert(frame[8 + i] == i);
 #else
-    assert(transmitted[0] == 0);
+        assert(*frame++ == 0);
 #endif
+        assert(read_be32(frame) == word);
+        assert(read_be32(frame + 4) == span);
+    }
     transmitted_count = 0;
 }
 
@@ -253,12 +278,19 @@ int main(void) {
         assert(actual + 1u >= expected && actual <= expected + 1u);
     }
     SPI_STS(SPI3_BASE) = 2;
+    const unsigned generator_frames = HW_TARGET_HW40 ? 1u : 2u;
+#if !HW_TARGET_HW40
+    record_spi = 1;
+#endif
     fpga_write_generator_timing(42950);
-    assert_frame(42950, FPGA_SAMPLE_COUNT);
+#if !HW_TARGET_HW40
+    record_spi = 0;
+#endif
+    assert_frames(42950, FPGA_SAMPLE_COUNT, generator_frames);
 #if HW_TARGET_HW40
     interrupt_on_write = 1;
     fpga_write_generator_timing(85900);
-    assert_frame(85900, FPGA_SAMPLE_COUNT);
+    assert_frames(85900, FPGA_SAMPLE_COUNT, generator_frames);
     assert(blocked_interrupts == 1);
     const uint8_t wave[] = {12, 34, 56};
     interrupt_on_write = 1;
@@ -268,18 +300,18 @@ int main(void) {
     assert(!fpga_hw4_bus_writing);
     transmitted_count = 0;
     fpga_write_generator_timing(42950);
-    assert_frame(42950, FPGA_SAMPLE_COUNT);
+    assert_frames(42950, FPGA_SAMPLE_COUNT, generator_frames);
 #endif
     static const uint32_t spans[] = {0, 52, 52428, 0x80000, 0x100000};
     for (unsigned i = 0; i < sizeof(spans) / sizeof(spans[0]); ++i) {
         fpga_write_scope_timing(spans[i]);
-        assert_frame(42950, spans[i]);
+        assert_frames(42950, spans[i], 1);
         fpga_write_generator_timing(85900);
-        assert_frame(85900, spans[i]);
+        assert_frames(85900, spans[i], generator_frames);
         fpga_write_generator_timing(0);
-        assert_frame(0, spans[i]);
+        assert_frames(0, spans[i], generator_frames);
         fpga_write_generator_timing(42950);
-        assert_frame(42950, spans[i]);
+        assert_frames(42950, spans[i], generator_frames);
     }
     printf("FPGA timing: independent DDS/capture fields and hardware packet framing passed (HW4=%d)\n", HW_TARGET_HW40);
     return 0;

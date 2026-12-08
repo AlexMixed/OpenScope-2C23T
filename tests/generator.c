@@ -11,6 +11,7 @@ static uint32_t scope_span;
 static unsigned timing_writes;
 static unsigned buffer_writes;
 static uint32_t tuning_at_buffer_write;
+static uint8_t disturb_timing_on_upload;
 static uint8_t output_buffer[FPGA_SAMPLE_COUNT];
 static uint8_t file_load_ok;
 static uint8_t available_files = 2;
@@ -27,6 +28,9 @@ void fpga_write_signal_buffer(const uint8_t *data, uint16_t len) {
     assert(len == FPGA_SAMPLE_COUNT);
     memcpy(output_buffer, data, len);
     tuning_at_buffer_write = tuning_word;
+    if (disturb_timing_on_upload) {
+        tuning_word = 0;
+    }
     ++buffer_writes;
 }
 void delay_ms(uint32_t ms) { (void)ms; }
@@ -339,8 +343,21 @@ static void test_sine_retune(void) {
     assert(timing_writes == timing + 2 && buffer_writes == uploads + 1);
     siggen_configure(1, SIGGEN_WAVE_SQUARE, 3000, 50, 33);
     uploads = buffer_writes;
+    timing = timing_writes;
     siggen_configure(1, SIGGEN_WAVE_SQUARE, 4000, 50, 33);
-    assert(timing_writes == timing + 3 && buffer_writes == uploads);
+    assert(timing_writes == timing + 1 && buffer_writes == uploads);
+}
+
+static void test_legacy_table_only_update_preserves_frequency(void) {
+    if (HW_TARGET_HW40) return;
+    siggen_configure(1, SIGGEN_WAVE_SQUARE, 5000, 50, 20);
+    uint32_t expected = tuning_word;
+    unsigned timing = timing_writes, uploads = buffer_writes;
+    disturb_timing_on_upload = 1;
+    siggen_configure(1, SIGGEN_WAVE_SQUARE, 5000, 50, 2);
+    disturb_timing_on_upload = 0;
+    assert(buffer_writes == uploads + 1 && tuning_at_buffer_write == expected);
+    assert(timing_writes == timing + 1 && tuning_word == expected);
 }
 
 static void test_waveform_bounds(void) {
@@ -899,6 +916,7 @@ int main(void) {
     test_deferred_uploads();
     test_bode_ownership();
     test_sine_retune();
+    test_legacy_table_only_update_preserves_frequency();
     test_waveform_bounds();
     test_sweep_units();
     test_sweep_off_restores_carrier();

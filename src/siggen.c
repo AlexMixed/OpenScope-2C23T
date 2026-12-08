@@ -285,6 +285,13 @@ void siggen_configure(uint8_t enabled, uint8_t wave, uint32_t freq_hz, uint8_t d
     if (buffer_dirty || (enabled && timing_dirty && wave == SIGGEN_WAVE_SINE)) {
         fpga_write_signal_buffer(sample_buffer, FPGA_SAMPLE_COUNT);
         delay_ms(SIGGEN_BUFFER_SETTLE_MS);
+#if !HW_TARGET_HW40
+        // A table-only update can disturb the active DDS frequency on Legacy.
+        if (!timing_dirty) {
+            fpga_write_generator_timing(tuning_word_for(freq_hz));
+            delay_ms(SIGGEN_TIMING_SETTLE_MS);
+        }
+#endif
     }
 
     last_enabled = enabled;

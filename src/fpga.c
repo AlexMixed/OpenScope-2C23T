@@ -40,10 +40,6 @@ static void fpga_start_clock_output(void) {
 #endif
 }
 
-void fpga_write_generator_timing(uint32_t tuning_word) {
-    fpga_write_timing(tuning_word, fpga_last_span);
-}
-
 #if HW_TARGET_HW40
 
 enum {
@@ -295,6 +291,10 @@ void fpga_write_timing(uint32_t tuning_word, uint32_t span) {
     fpga_hw4_write_timing_frame(tuning_word, span);
 }
 
+void fpga_write_generator_timing(uint32_t tuning_word) {
+    fpga_write_timing(tuning_word, fpga_last_span);
+}
+
 void fpga_write_scope_timing(uint32_t span) {
     fpga_last_span = span;
     fpga_hw4_write_timing_frame(fpga_last_tuning_word, span);
@@ -393,6 +393,10 @@ static void spi3_write_raw(uint8_t value) {
     while (!(SPI_STS(SPI3_BASE) & SPI_STS_TXE)) {
     }
     SPI_DT(SPI3_BASE) = value;
+    // TDBE must confirm that the queued byte entered the shifter before
+    // an idle BF can mean that it has finished. CS still frames this byte.
+    while (!(SPI_STS(SPI3_BASE) & SPI_STS_TXE)) {
+    }
     while (SPI_STS(SPI3_BASE) & SPI_STS_BSY) {
     }
     (void)SPI_DT(SPI3_BASE);
@@ -507,10 +511,7 @@ uint8_t fpga_ready(void) {
     return fpga_ready_flag;
 }
 
-void fpga_write_timing(uint32_t tuning_word, uint32_t span) {
-    fpga_last_tuning_word = tuning_word;
-    fpga_last_span = span;
-    fpga_spi_writing = 1;
+static void fpga_legacy_write_timing_frame(uint32_t tuning_word, uint32_t span) {
 #if LEGACY_RING_TRIGGER
     gpio_clear(GPIOC_BASE, 1u << 1);
 #endif
@@ -528,7 +529,27 @@ void fpga_write_timing(uint32_t tuning_word, uint32_t span) {
     spi3_write_framed((uint8_t)span);
 
     gpio_clear(GPIOC_BASE, 1u << 0);
+}
+
+static void fpga_legacy_write_timing(uint32_t tuning_word, uint32_t span, uint8_t replay) {
+    fpga_last_tuning_word = tuning_word;
+    fpga_last_span = span;
+    fpga_spi_writing = 1;
+    fpga_legacy_write_timing_frame(tuning_word, span);
+    if (replay) {
+        fpga_legacy_write_timing_frame(tuning_word, span);
+    }
     fpga_spi_writing = 0;
+}
+
+void fpga_write_timing(uint32_t tuning_word, uint32_t span) {
+    fpga_legacy_write_timing(tuning_word, span, 0);
+}
+
+void fpga_write_generator_timing(uint32_t tuning_word) {
+    // A legacy DDS update can leave the previous frequency on the output.
+    // Re-send the timing frame on the same SPI bus hold, with the scope span intact.
+    fpga_legacy_write_timing(tuning_word, fpga_last_span, 1);
 }
 
 void fpga_write_scope_timing(uint32_t span) {
