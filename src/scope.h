@@ -15,16 +15,16 @@ enum {
 };
 
 static inline uint8_t scope_dense_capture(uint32_t unit_ns) {
-    return !HW_TARGET_HW40 && (unit_ns == 200000u || unit_ns == 500000u ||
+    return !HW_TARGET_HW40 && (unit_ns == 100000u || unit_ns == 200000u || unit_ns == 500000u ||
                                unit_ns == 1000000u || unit_ns == 2000000u);
 }
 
-// At 5-20 ms/div the legacy FPGA used to fill ~8.5 screens per capture.
-// Fill ~2 instead: a whole display window plus room to search for an edge.
-// Do not change the fastest spans, which determine legacy channel alignment.
 static inline uint32_t scope_hw_span_for_unit_ns(uint32_t unit_ns) {
-    // Bridge 1 and 5 ms/div on legacy: 461/2^20 of the ADC clock (~22 kS/s at 50 MS/s).
-    if (!HW_TARGET_HW40 && unit_ns == 200000u) return 461u;
+    // Give pixel extrema more input samples on these two Legacy ranges.
+    // Up to 1728 visible samples leave room around a centered trigger.
+    if (!HW_TARGET_HW40 && (unit_ns == 100000u || unit_ns == 200000u)) {
+        return 301989888u / unit_ns;
+    }
     uint32_t span = (scope_dense_capture(unit_ns) ? 209715200u : 52428800u) / unit_ns;
 
     return span > SCOPE_HW_SPAN_MAX ? SCOPE_HW_SPAN_MAX : (span ? span : 1u);

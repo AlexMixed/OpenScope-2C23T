@@ -193,10 +193,10 @@ static void test_hardware_timing(void) {
         assert(scope_slow_roll_active() == (scope_timebase_unit_ns[tb] >=
                                             (HW_TARGET_HW40 ? 10000000u : 5000000u)));
         uint32_t tick = HW_TARGET_HW40 ? 20u : 25u;
-        uint8_t dense = !HW_TARGET_HW40 && tb >= 15u && tb <= 17u;
-        uint32_t span = (dense ? 209715200u : 52428800u) / scope_timebase_unit_ns[tb];
-        uint8_t bridge = !HW_TARGET_HW40 && tb == 14u;
-        if (bridge) span = 461u;
+        uint8_t dense = !HW_TARGET_HW40 && tb >= 13u && tb <= 17u;
+        uint8_t dense_short = dense && tb <= 14u;
+        uint32_t numerator = dense_short ? 301989888u : (dense ? 209715200u : 52428800u);
+        uint32_t span = numerator / scope_timebase_unit_ns[tb];
         if (span > 0x100000u) span = 0x100000u;
         uint32_t expected = scope_slow_roll_active() ?
             (scope_timebase_unit_ns[tb] * 2u + 2u) / 5u :
@@ -205,8 +205,9 @@ static void test_hardware_timing(void) {
         uint64_t screen_ns = (uint64_t)scope_timebase_unit_ns[tb] * 120u;
         uint64_t visible = (screen_ns + expected / 2u) / expected;
         if (visible < 2u) visible = 2u;
-        if (!dense && !bridge && visible > 300u) visible = 300u;
-        if (dense) assert(visible > 940u && visible < 980u);
+        if (!dense && visible > 300u) visible = 300u;
+        if (dense_short) assert(visible == 1382u);
+        else if (dense) assert(visible > 940u && visible < 980u);
         assert(scope_visible_sample_count() == visible);
         if (scope_slow_roll_active()) assert(scope_visible_sample_count() == 300u);
     }
@@ -224,11 +225,15 @@ static void test_hardware_timing(void) {
 #if !HW_TARGET_HW40
     assert(scope_hw_span_for_unit_ns(100000u) > scope_hw_span_for_unit_ns(200000u));
     assert(scope_hw_span_for_unit_ns(200000u) > scope_hw_span_for_unit_ns(500000u));
+    ui.scope_timebase = 13;
+    assert(scope_sample_period_ns() == 8683u && scope_visible_sample_count() == 1382u);
     ui.scope_timebase = 14;
-    assert(scope_visible_sample_count() == 422u);
+    assert(scope_sample_period_ns() == 17372u && scope_visible_sample_count() == 1382u);
     uint8_t saved_tick = fpga_adc_tick_ns;
     fpga_adc_tick_ns = 20u;
-    assert(scope_visible_sample_count() == 528u);
+    assert(scope_sample_period_ns() == 13898u && scope_visible_sample_count() == 1727u);
+    ui.scope_timebase = 13;
+    assert(scope_sample_period_ns() == 6947u && scope_visible_sample_count() == 1727u);
     fpga_adc_tick_ns = saved_tick;
 #endif
 #if HW_TARGET_HW40

@@ -5582,9 +5582,20 @@ static void scope_channel_range_text(uint8_t idx, char out[16]) {
     scope_pretty_value(raw, out, 16);
 }
 
+static uint8_t scope_auto_unsynced(void) {
+    return ui.running && scope_frame_valid && !scope_trigger_locked &&
+           ui.scope_trigger_mode == SCOPE_TRIGGER_AUTO &&
+           ui.scope_display == SCOPE_DISPLAY_YT && !scope_slow_roll_active();
+}
+
 static const char *scope_run_label(void) {
     if (ui.running && ui.scope_trigger_mode == SCOPE_TRIGGER_FREE) return "FREE";
+    if (scope_auto_unsynced()) return "UNSYNC";
     return ui.running ? (scope_slow_roll_active() ? "ROLL" : "RUN") : "HOLD";
+}
+
+static uint16_t scope_run_color(void) {
+    return ui.running && !scope_auto_unsynced() ? D_GREEN : D_AMBER;
 }
 
 // While a key row covers the scale bar, the status bar carries its values.
@@ -5602,7 +5613,7 @@ static void draw_scope_status_scale(void) {
     }
     scope_pretty_value(scope_timebase_label(), text[2], sizeof(text[2]));
     items[n++] = (ui_status_item_t){text[2], D_TEXT};
-    items[n++] = (ui_status_item_t){scope_run_label(), ui.running ? D_GREEN : D_AMBER};
+    items[n++] = (ui_status_item_t){scope_run_label(), scope_run_color()};
     ui_status_strip_draw((int16_t)(status_free_left + TITLE_GAP_PX), (int16_t)(status_free_right - ICONS_GAP_PX),
                          items, n);
 }
@@ -5613,7 +5624,7 @@ static void draw_scope_scale_status(uint16_t y, uint16_t bg) {
     char ch2[16];
     char tb[16];
     const char *run = scope_run_label();
-    uint16_t run_color = ui.running ? D_GREEN : D_AMBER;
+    uint16_t run_color = scope_run_color();
     uint16_t tb_w;
     uint16_t run_w;
     int16_t x;
@@ -6344,7 +6355,7 @@ static struct {
     char value[2][SCOPE_MEASURE_COUNT][12];
     uint16_t count, seq;
     int16_t offset;
-    uint8_t valid, timebase, yt_valid, yt_channels;
+    uint8_t valid, timebase, yt_valid, yt_channels, yt_unsynced;
 } scope_painted;
 static scope_damage_rect_t scope_damage;
 static uint8_t scope_partial;
@@ -6448,9 +6459,10 @@ static scope_column_t scope_clipped_column(scope_column_t c, uint8_t ch) {
 
 static void scope_yt_prepare_damage(void) {
     uint8_t channels = scope_ch_enabled[0] | (scope_ch_enabled[1] << 1u);
+    uint8_t unsynced = scope_auto_unsynced();
     uint16_t width = PLOT_W - 3u, x = PLOT_X + 1u;
     scope_partial = scope_painted.yt_valid && scope_painted.timebase == ui.scope_timebase &&
-                   scope_painted.yt_channels == channels;
+                   scope_painted.yt_channels == channels && scope_painted.yt_unsynced == unsynced;
     scope_damage = (scope_damage_rect_t){LCD_WIDTH, LCD_HEIGHT, -1, -1};
     for (uint8_t ch = 0; ch < 2; ++ch) {
         if (!(channels & (1u << ch)) || (scope_hide_traces & (1u << ch))) continue;
@@ -6478,6 +6490,7 @@ static void scope_yt_prepare_damage(void) {
     }
     scope_painted.yt_valid = 1;
     scope_painted.yt_channels = channels;
+    scope_painted.yt_unsynced = unsynced;
     scope_painted.timebase = ui.scope_timebase;
 }
 

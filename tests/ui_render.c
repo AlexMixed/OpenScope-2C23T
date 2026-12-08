@@ -668,7 +668,16 @@ static void test_block_damage(void) {
     assert(check_scope_pixels(1));
     assert(!check_scope_pixels(1));
 
+    assert(!strcmp(scope_run_label(), "UNSYNC") && scope_run_color() == D_AMBER);
+    scope_trigger_locked = 1;
+    assert(!strcmp(scope_run_label(), "RUN") && scope_run_color() == D_GREEN);
+    check_scope_pixels(0);
+    assert(!check_scope_pixels(1));
+    scope_trigger_locked = 0;
+    check_scope_pixels(0);
+
     ui.running = 0; // SINGLE/HOLD must refresh the scale bar.
+    assert(!strcmp(scope_run_label(), "HOLD"));
     check_scope_pixels(0);
 }
 
